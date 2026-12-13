@@ -88,7 +88,7 @@ jobs:
           file: ./services/Dockerfile
           push: true
           tags: |
-            ghcr.io/abaregume/envelope-${{ matrix.service }}:latest
+            ghcr.io/abaregeme/envelope-${{ matrix.service }}:latest
             ghcr.io/abaregemu/envelope-${{ matrix.service }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
