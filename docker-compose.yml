@@ -1,0 +1,52 @@
+services:
+  gateway:
+    image: nginx:1.27-alpine
+    ports: ["8080:80"]
+    volumes:
+    - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    - ./gateway/index.html:/usr/share/nginx/html/index.html:ro
+    depends_on: [production, image, vision, quality, reporting]
+  production:
+    build: ./services
+    ports: ["8001:8000"]
+    environment: {SERVICE: production, DB_PATH: /data/app.db, IMAGE_URL: http://image:8000, VISION_URL: http://vision:8000, QUALITY_URL: http://quality:8000, RABBIT_URL: amqp://guest:guest@rabbitmq:5672/}
+    volumes: ["production_data:/data"]
+    depends_on: [rabbitmq, image, vision, quality]
+  image:
+    build: ./services
+    ports: ["8002:8000"]
+    environment: {SERVICE: image, DB_PATH: /data/app.db, RABBIT_URL: amqp://guest:guest@rabbitmq:5672/}
+    volumes: ["image_data:/data"]
+    depends_on: [rabbitmq]
+  vision:
+    build: ./services
+    ports: ["8003:8000"]
+    environment: {SERVICE: vision, DB_PATH: /data/app.db, IMAGE_URL: http://image:8000, RABBIT_URL: amqp://guest:guest@rabbitmq:5672/}
+    volumes: ["vision_data:/data"]
+    depends_on: [rabbitmq, image]
+  quality:
+    build: ./services
+    ports: ["8004:8000"]
+    environment: {SERVICE: quality, DB_PATH: /data/app.db, RABBIT_URL: amqp://guest:guest@rabbitmq:5672/}
+    volumes: ["quality_data:/data"]
+    depends_on: [rabbitmq]
+  reporting:
+    build: ./services
+    ports: ["8005:8000"]
+    environment: {SERVICE: reporting, DB_PATH: /data/app.db, RABBIT_URL: amqp://guest:guest@rabbitmq:5672/}
+    volumes: ["reporting_data:/data"]
+    depends_on: [rabbitmq]
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    ports: ["15672:15672"]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+volumes:
+  production_data:
+  image_data:
+  vision_data:
+  quality_data:
+  reporting_data:

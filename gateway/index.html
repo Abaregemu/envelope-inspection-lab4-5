@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Envelope Inspection</title>
+
+<style>
+* {
+    box-sizing: border-box;
+}
+
+body {
+    font-family: Arial, sans-serif;
+    background: #f1f3f6;
+    padding: 30px;
+    margin: 0;
+    color: #1f2937;
+}
+
+.container {
+    max-width: 850px;
+    margin: auto;
+}
+
+.card {
+    background: white;
+    padding: 20px;
+    margin: 15px 0;
+    border-radius: 12px;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+
+button {
+    padding: 12px 20px;
+    background: #2563eb;
+    color: white;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    margin: 5px 5px 5px 0;
+}
+
+button:hover {
+    background: #1d4ed8;
+}
+
+button:disabled {
+    background: #9ca3af;
+    cursor: wait;
+}
+
+input {
+    padding: 10px;
+    margin: 10px 0;
+    max-width: 100%;
+}
+
+pre {
+    background: #f3f4f6;
+    padding: 15px;
+    border-radius: 7px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    min-height: 45px;
+}
+
+.status-up {
+    color: #15803d;
+    font-weight: bold;
+}
+
+.status-down {
+    color: #dc2626;
+    font-weight: bold;
+}
+</style>
+</head>
+
+<body>
+<div class="container">
+
+<h1>Envelope Inspection</h1>
+<p>Система обнаружения повреждений конвертов</p>
+
+<div class="card">
+    <h2>Состояние микросервисов</h2>
+    <div id="services">Проверка...</div>
+    <button onclick="checkServices()">Обновить статус</button>
+</div>
+
+<div class="card">
+    <h2>Проверка конверта</h2>
+
+    <p>Выбери фотографию конверта:</p>
+    <input type="file" id="photo" accept=".jpg,.jpeg,.png,image/jpeg,image/png">
+
+    <br>
+
+    <label for="envelope">ID конверта:</label>
+    <br>
+    <input id="envelope" value="ENV-001" placeholder="ID конверта">
+
+    <br>
+
+    <button id="inspectButton" onclick="runInspection()">
+        Загрузить и проверить
+    </button>
+
+    <button onclick="runError()">
+        Показать ошибку
+    </button>
+
+    <h3>Результат проверки</h3>
+    <pre id="result">Результат появится здесь</pre>
+</div>
+
+<div class="card">
+    <h2>Статистика качества</h2>
+    <button onclick="report()">Обновить отчёт</button>
+    <pre id="stats">Отчёт ещё не загружен</pre>
+</div>
+
+<div class="card">
+    <h2>Журнал действий</h2>
+    <pre id="log">Панель готова</pre>
+</div>
+
+</div>
+
+<script>
+const log = (message) => {
+    const element = document.getElementById("log");
+    element.textContent =
+        new Date().toLocaleTimeString() + " — " + message +
+        "\n" + element.textContent;
+};
+
+// Универсальная функция запросов к API
+async function api(url, options = {}) {
+    let response;
+
+    try {
+        response = await fetch(url, options);
+    } catch (error) {
+        throw new Error(
+            "Не удалось связаться с сервером. Проверь, запущен ли Docker и доступен ли Gateway."
+        );
+    }
+
+    const text = await response.text();
+
+    let data;
+    try {
+        data = text ? JSON.parse(text) : {};
+    } catch {
+        data = { detail: text || "Сервер вернул пустой ответ" };
+    }
+
+    if (!response.ok) {
+        throw new Error(
+            "HTTP " + response.status + ": " +
+            (data.detail || data.message || JSON.stringify(data))
+        );
+    }
+
+    return data;
+}
+
+// Проверка доступности микросервисов
+async function checkServices() {
+    const services = [
+        ["Production", "/health/production"],
+        ["Image", "/health/image"],
+        ["Vision", "/health/vision"],
+        ["Quality", "/health/quality"],
+        ["Reporting", "/health/reporting"]
+    ];
+
+    const container = document.getElementById("services");
+    container.textContent = "Проверка...";
+
+    const results = await Promise.all(
+        services.map(async ([name, url]) => {
+            try {
+                await api(url);
+                return `<span class="status-up">${name}: UP</span>`;
+            } catch {
+                return `<span class="status-down">${name}: DOWN</span>`;
+            }
+        })
+    );
+
+    container.innerHTML = results.join("<br>");
+}
+
+// Загрузка изображения и запуск проверки
+async function runInspection() {
+    const file = document.getElementById("photo").files[0];
+    const envelope = document.getElementById("envelope").value.trim();
+    const button = document.getElementById("inspectButton");
+    const result = document.getElementById("result");
+
+    if (!file) {
+        alert("Сначала выбери фотографию конверта");
+        return;
+    }
+
+    if (!envelope) {
+        alert("Укажи ID конверта");
+        return;
+    }
+
+    if (!["image/jpeg", "image/png"].includes(file.type)) {
+        alert("Поддерживаются только JPG и PNG");
+        return;
+    }
+
+    button.disabled = true;
+    result.textContent = "Загрузка изображения и анализ...";
+
+    try {
+        // Шаг 1. Отправляем изображение в Image Service
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("envelopeId", envelope);
+
+        const image = await api("/api/v1/images", {
+            method: "POST",
+            headers: {
+                "Idempotency-Key": "upload-" + crypto.randomUUID()
+            },
+            body: formData
+        });
+
+        if (!image.imageId) {
+            throw new Error(
+                "Image Service не вернул imageId: " +
+                JSON.stringify(image)
+            );
+        }
+
+        log("Изображение сохранено. ID: " + image.imageId);
+
+        // Шаг 2. Создаём задание на проверку
+        const inspection = await api("/api/v1/inspections", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Idempotency-Key": "inspect-" + crypto.randomUUID()
+            },
+            body: JSON.stringify({
+                envelopeId: envelope,
+                lineId: "LINE-01",
+                batchId: "BATCH-01",
+                imageId: image.imageId
+            })
+        });
+
+        result.textContent = JSON.stringify(inspection, null, 2);
+
+        log("Проверка завершена. Статус: " + inspection.status);
+
+        // Обновляем статистику после проверки
+        await report();
+
+    } catch (error) {
+        result.textContent = "Ошибка: " + error.message;
+        log("Ошибка проверки: " + error.message);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+// Демонстрация ошибочного сценария
+async function runError() {
+    const result = document.getElementById("result");
+
+    result.textContent = "Запуск ошибочного сценария...";
+
+    try {
+        await api("/api/v1/inspections", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Idempotency-Key": "error-" + crypto.randomUUID()
+            },
+            body: JSON.stringify({
+                envelopeId: "ENV-ERROR",
+                lineId: "LINE-01",
+                batchId: "BATCH-ERROR",
+                imageId: "IMG-DOES-NOT-EXIST"
+            })
+        });
+
+        result.textContent =
+            "Запрос неожиданно завершился успешно. Проверь сценарий ошибки.";
+
+        log("Ошибочный сценарий не вызвал ожидаемую ошибку");
+
+    } catch (error) {
+        result.textContent =
+            "Ожидаемая ошибка:\n" + error.message;
+
+        log("Продемонстрирован ошибочный сценарий");
+    }
+}
+
+// Получение отчёта
+async function report() {
+    const stats = document.getElementById("stats");
+
+    try {
+        const data = await api("/api/v1/reports/quality");
+
+        stats.textContent = JSON.stringify(data, null, 2);
+        log("Статистика обновлена");
+
+    } catch (error) {
+        stats.textContent = "Не удалось загрузить отчёт:\n" + error.message;
+        log("Ошибка загрузки отчёта: " + error.message);
+    }
+}
+
+// Первоначальная проверка
+checkServices();
+</script>
+
+</body>
+</html>
